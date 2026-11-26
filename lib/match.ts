@@ -42,8 +42,16 @@ export function matchesSeriesTitle(filename: string | undefined, titles: string[
   const prefix = seriesPrefix(filename);
   // Sem título legível antes do episódio (ex.: "1 - Days Gone Bye.mp4", "1x01 - ...")
   if (!/[a-z]{2,}/.test(prefix)) return null;
-  return titles.some(t => normalizeTitle(t) === prefix);
+  const bare = withoutArticle(prefix);
+  return titles.some(t => {
+    const title = normalizeTitle(t);
+    return title === prefix || (bare.length > 0 && withoutArticle(title) === bare);
+  });
 }
+
+// Artigo no início do título: releases brasileiros o deixam de fora ("Justiceiro.S02E02" para "O Justiceiro")
+const LEADING_ARTICLE = /^(?:the|o|a|os|as|el|la|los|las|le|les|il|lo|der|die|das) /;
+const withoutArticle = (title: string) => title.replace(LEADING_ARTICLE, '');
 
 /** Temporada/episódio(s) indicados no nome do arquivo, se houver. */
 export function episodeOf(filename: string): { season: number; from: number; to: number } | null {

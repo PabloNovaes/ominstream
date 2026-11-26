@@ -69,3 +69,13 @@ test("apóstrofo no título (Glow Up: Britain's Next Make-Up Star)", () => {
   assert.equal(matchesSeriesTitle("Grey.s.Anatomy.S01E01.mkv", ["Grey's Anatomy"]), true);
   assert.equal(matchesSeriesTitle('Greys.Anatomy.S01E01.mkv', ["Grey's Anatomy"]), true);
 });
+
+// Releases brasileiros tiram o artigo: "Justiceiro.S02E02" é de "O Justiceiro" (e "Marvel - O Justiceiro")
+test('título da série sem o artigo inicial ainda é a série', () => {
+  const punisher = ['Marvel - O Justiceiro', "Marvel's The Punisher", 'O Justiceiro', 'The Punisher'];
+  assert.equal(matchesSeriesTitle('Justiceiro.S02E02.1080p.WEB-DL.6CH.HDR.x265.DUAL-WWW.BLUDV.TV.mkv', punisher), true);
+  assert.equal(matchesSeriesTitle('Punisher.S02E02.1080p.WEB.mkv', punisher), true);
+  // Um título diferente continua de fora, com ou sem artigo
+  assert.equal(matchesSeriesTitle('O.Justiceiro.Vermelho.S02E02.1080p.mkv', punisher), false);
+  assert.equal(matchesSeriesTitle('The.Office.S02E02.1080p.mkv', punisher), false);
+});
