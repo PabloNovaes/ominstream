@@ -1,7 +1,7 @@
 import { getConfig } from './config';
 import { checkCached } from './debrid/torbox';
 import { movieInfo, seriesEpisodeNames, seriesTitles } from './ids';
-import { matchesEpisode, matchesLooseEpisode, matchesMovieTitle, matchesSeriesTitle } from './match';
+import { matchesEpisode, matchesLooseEpisode, matchesMovieDuration, matchesMovieTitle, matchesSeriesTitle } from './match';
 import { isTheaterRecording } from './release';
 import { dubMisaligned, findPair, originOf, probe, type Pair, type PairReport, type PairTier } from './pair';
 import { pickByResolution, sortByOriginalQuality, sortByQuality, sortByVideoFidelity } from './rank/sort';
@@ -321,10 +321,25 @@ function matchTitle(candidates: Candidate[], req: StreamRequest, info: TitleInfo
     );
   }
   if (info.kind === 'movie') {
-    const { titles, year, siblings } = info.info;
-    return candidates.filter(c => matchesMovieTitle(c.filename, titles, { year, siblings }) !== false);
+    const { titles, year, siblings, runtime, namesakeRuntimes } = info.info;
+    return candidates.filter(
+      c =>
+        matchesMovieTitle(c.filename, titles, { year, siblings }) !== false &&
+        // Links diretos com a duração medida pelo app (relay): separa remakes com o mesmo nome, que as fontes
+        // brasileiras devolvem só com o título em português, sem ano
+        matchesMovieDuration(c.relayProbe?.durationSec, runtime, namesakeRuntimes) !== false &&
+        // Há outro filme com o mesmo nome e o link direto não diz qual é (sem ano e sem duração medida)
+        !(namesakeRuntimes.length && c.kind === 'http' && !c.relayProbe?.durationSec && !mentionsYear(c, year)),
+    );
   }
   return candidates;
+}
+
+/** O nome ou o texto da fonte traz o ano do filme (±1): "How to Train Your Dragon (2010)". */
+function mentionsYear(c: Candidate, year: number | undefined): boolean {
+  if (!year) return false;
+  const years = `${c.filename ?? ''}\n${c.rawText}`.match(/\b(?:19|20)\d{2}\b/g) ?? [];
+  return years.some(y => Math.abs(Number(y) - year) <= 1);
 }
 
 /**
@@ -431,6 +446,7 @@ async function quickStreams(
 ): Promise<Stream[]> {
   const config = getConfig();
   let candidates = dedupe(normalize(results)).filter(c => !isTheaterRecording(`${c.filename ?? ''}\n${c.rawText}`));
+  candidates = candidates.filter(c => !c.relayProbe?.failed);
   candidates = matchTitle(candidates, req, await titleInfo);
   candidates = (await keepCached(candidates, config.TORBOX_API_KEY, memo)).candidates;
   const likely = scoreAudio(candidates).filter(c => c.audio.score >= config.HEURISTIC_MIN_SCORE);
@@ -510,11 +526,26 @@ function toStream(
 }
 
 /**
+ * Link do áudio de um par. Link direto: o app busca da rede de casa (o site recusa a Vercel, então não passa
+ * pelo /play), com o endereço como veio (um parâmetro a mais poderia quebrá-lo) e os cabeçalhos que a fonte
+ * mandou para ele, sem os quais uma CDN assinada responde 403.
+ */
+function pairAudioUrl(pair: Pair, req: StreamRequest, playBase: string): string {
+  const { audio } = pair;
+  return audio.kind === 'http'
+    ? withAudioHeaders(audio.url, requestHeadersOf(audio))
+    : withDubLag(playUrl(audio, req, playBase), pair.dubLagMs);
+}
+
+/**
  * Stream do par: o vídeo vem do 4K e o áudio PT-BR da versão dublada (behaviorHints.audioUrl,
  * extensão entendida pelo fork do Nuvio TV). Players sem suporte tocam só o 4K, sem dublagem.
+ * Com outra dublagem que também serve (pair.alternates), vão todas em behaviorHints.audioUrls: o app
+ * as abre junto e cada uma vira uma faixa do seletor de áudio.
  */
 function toPairStream(pair: Pair, req: StreamRequest, playBase: string, recommended = true): Stream {
   const { video, audio, diffMs, approximate } = pair;
+  const alternates = pair.alternates ?? [];
   const tech = techLabel(video);
   const seconds = (diffMs / 1000).toFixed(1).replace('.', ',');
   const sync = !pair.verified
@@ -526,6 +557,7 @@ function toPairStream(pair: Pair, req: StreamRequest, playBase: string, recommen
     video.filename,
     tech && `💾 ${tech}`,
     `🔊 Áudio PT-BR: ${audio.filename ?? audio.urlSource}`,
+    ...alternates.map((alt, i) => `🔊 Dublagem ${i + 2}: ${alt.audio.filename ?? alt.audio.urlSource}`),
     `${sync} · ${video.kind === 'http' ? '🔗 Direto' : '⚡ TorBox'}`,
   ].filter(Boolean).join('\n');
 
@@ -539,12 +571,8 @@ function toPairStream(pair: Pair, req: StreamRequest, playBase: string, recommen
       bingeGroup: `ominstream|pair|${video.resolution ?? 'na'}|${video.hdr.join('-')}`,
       filename: video.filename,
       videoSize: video.sizeBytes,
-      // Link direto: o app busca da rede de casa (o site recusa a Vercel, então não passa pelo /play)
-      // Link direto de outro site: o endereço como veio (um parâmetro a mais poderia quebrá-lo) e os cabeçalhos
-      // que a fonte mandou para ele, sem os quais uma CDN assinada responde 403
-      audioUrl: audio.kind === 'http'
-        ? withAudioHeaders(audio.url, requestHeadersOf(audio))
-        : withDubLag(playUrl(audio, req, playBase), pair.dubLagMs),
+      audioUrl: pairAudioUrl(pair, req, playBase),
+      ...(alternates.length ? { audioUrls: [pair, ...alternates].map(p => pairAudioUrl(p, req, playBase)) } : {}),
       ominstream: pairInfo(pair, recommended),
     },
   };

@@ -241,3 +241,25 @@ export function matchesMovieTitle(
     return words.length > 0 && words.every(w => headWords.some(h => sameWord(w, h)));
   });
 }
+
+/**
+ * Confere pela duração se um link sem nome legível é do filme pedido. Links diretos de fontes que buscam só
+ * pelo título em português ("Como Treinar o Seu Dragão") podem ser do remake de mesmo nome: o app mede a
+ * duração de casa (relay) e ela separa os dois (97,9 min da animação de 2010 × 126,4 min do live action).
+ * false: é outro filme · true/null: é o filme ou não dá para saber.
+ */
+export function matchesMovieDuration(
+  durationSec: number | undefined,
+  runtimeMin: number | undefined,
+  namesakeRuntimesMin: number[] = [],
+): boolean | null {
+  if (!durationSec || !runtimeMin) return null;
+  const minutes = durationSec / 60;
+  const own = Math.abs(minutes - runtimeMin);
+  // Mais perto da duração de outro filme com o mesmo nome do que da nossa: é ele. Até 5 min de diferença
+  // (créditos, versão de cada plataforma) ainda é o nosso, mesmo que o outro tenha duração parecida
+  if (own > 5 && namesakeRuntimesMin.some(r => Math.abs(minutes - r) < own)) return false;
+  // Muito longe da nossa (trecho, trailer, outro filme): versões estendidas ficam dentro de +50%
+  if (minutes < runtimeMin * 0.6 || minutes > runtimeMin * 1.5) return false;
+  return true;
+}

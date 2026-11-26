@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { matchesMovieTitle } from '../lib/match';
+import { matchesMovieDuration, matchesMovieTitle } from '../lib/match';
 import { isAmbiguousPortuguese, scoreText } from '../lib/verify/language';
 
 const up = ['Up', 'Up - Altas Aventuras', 'Oben', 'Là-haut'];
@@ -108,4 +108,24 @@ test('o filme da coleção com título mais longo continua aceito', () => {
 
 test('ano que faz parte do título não conta como ano do arquivo', () => {
   assert.equal(matchesMovieTitle('Blade.Runner.2049.2017.2160p.mkv', ['Blade Runner 2049'], { year: 2017 }), true);
+});
+
+test('duração separa remakes com o mesmo nome (Como Treinar o Seu Dragão 2010 × 2025)', () => {
+  const animation = 98;
+  const liveAction = [125];
+  assert.equal(matchesMovieDuration(126.4 * 60, animation, liveAction), false);
+  assert.equal(matchesMovieDuration(97.9 * 60, animation, liveAction), true);
+  // pedido do live action: a animação sai
+  assert.equal(matchesMovieDuration(97.9 * 60, 125, [animation]), false);
+  assert.equal(matchesMovieDuration(126.4 * 60, 125, [animation]), true);
+  // sem filme de mesmo nome: versão estendida fica, trecho curto sai
+  assert.equal(matchesMovieDuration(228 * 60, 178), true);
+  assert.equal(matchesMovieDuration(2 * 60, 98), false);
+  // sem duração ou sem runtime: não dá para saber
+  assert.equal(matchesMovieDuration(undefined, 98, liveAction), null);
+  assert.equal(matchesMovieDuration(97.9 * 60, undefined), null);
+});
+
+test('remake com duração parecida não derruba o link do filme pedido', () => {
+  assert.equal(matchesMovieDuration(101.5 * 60, 100, [102]), true);
 });

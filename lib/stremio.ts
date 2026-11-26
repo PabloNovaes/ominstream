@@ -131,6 +131,8 @@ export type Stream = {
     videoSize?: number;
     /** áudio de outro arquivo, tocado junto com o vídeo (extensão do fork do Nuvio TV) */
     audioUrl?: string;
+    /** todas as dublagens de outros arquivos, a melhor primeiro: o app lista cada uma no seletor de áudio */
+    audioUrls?: string[];
     /** dados estruturados para os selos da tela de reprodução do fork do Nuvio TV */
     ominstream?: OminInfo;
   };

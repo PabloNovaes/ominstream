@@ -249,7 +249,20 @@ export type Pair = {
    * inglês pelo som (Vinci: +2985). Ausente quando o início das faixas não foi lido.
    */
   dubLagMs?: number;
+  /**
+   * Outras dublagens que servem para o mesmo vídeo, da melhor para a pior (no máximo MAX_EXTRA_DUBS): o
+   * app as abre junto e elas aparecem no seletor de áudio (behaviorHints.audioUrls). Só pares com duração
+   * conferida e de outro release que não o da dublagem principal.
+   */
+  alternates?: Pair[];
 };
+
+/** Dublagens a mais por par: o app abre todas junto com o vídeo, então mais seria só espera */
+const MAX_EXTRA_DUBS = 1;
+/** Pior confiança aceita numa dublagem a mais (até aproximado sem idioma em comum) */
+const MAX_EXTRA_DUB_TIER = 4;
+/** Tentativas a mais, depois de achar a dublagem principal, à procura de uma segunda */
+const EXTRA_DUB_ATTEMPTS = 3;
 
 /** Idiomas das faixas de um Probe ("eng (English)" → "en"), sem o português */
 function languagesOf(audio: string[]): Set<string> {
@@ -355,15 +368,18 @@ export async function findPair(
     for (const [order, video] of ordered.entries()) {
       // A mesma imagem em outro torrent (FraMeSToR e "FraMeSToR [Dubbing PL]"): não vira uma opção a mais
       if (found.some(f => sameRelease(f.pair.video, video))) continue;
-      const best = await tryVideo(video, videoProbes.get(video)!);
-      if (best) found.push({ ...best, order });
+      await tryVideo(video, videoProbes.get(video)!, order);
       // Já há `want` pares exatos com idioma em comum: nada melhor viria dos próximos vídeos
       if (found.filter(f => f.tier === 0).length >= want) break;
     }
   })();
 
-  /** O melhor par para um vídeo (testa as dublagens na ordem de audioPartners). */
-  async function tryVideo(video: Candidate, videoProbe: Promise<Probe>): Promise<{ pair: Pair; tier: PairTier } | null> {
+  /**
+   * Os pares de um vídeo (testa as dublagens na ordem de audioPartners): o melhor vai para `found` assim que
+   * aparece e é trocado quando surge um melhor, para um estouro de tempo não perder o que já foi achado.
+   * Achada a dublagem principal, testa mais algumas à procura de uma segunda para o seletor de áudio.
+   */
+  async function tryVideo(video: Candidate, videoProbe: Promise<Probe>, order: number): Promise<void> {
     let videoSec: number | undefined;
     let videoFps: number | undefined;
     let videoLanguages = new Set<string>();
@@ -374,21 +390,48 @@ export async function findPair(
       videoLanguages = languagesOf(probed.audio);
     } catch (err) {
       report.attempts.push({ video: label(video), audio: '-', ok: false, reason: `vídeo: ${errorText(err)}` });
-      return null;
+      return;
     }
     if (!videoSec) {
       report.attempts.push({ video: label(video), audio: '-', ok: false, reason: 'vídeo sem duração no cabeçalho' });
-      return null;
+      return;
     }
 
-    // Reservas deste vídeo, usadas só se nenhuma dublagem der par exato com idioma em comum
-    let approximate: Pair | null = null;
-    let exactWithoutShared: Pair | null = null;
-    let exactMisaligned: Pair | null = null;
-    let unverified: Pair | null = null;
-    let untagged: Pair | null = null;
+    // Toda dublagem que serve, com a confiança de cada uma (ver PairTier). Uma dublagem alinhada com idioma
+    // em comum vem antes da dublagem fora do vídeo: o app compara o original dos dois arquivos e corrige o
+    // atraso fixo com precisão (Loki: 22 ms medidos, r=0,92), mas não consegue medir a dublagem contra o
+    // próprio original (r=0,08) e o português saía ~3 s adiantado
+    const options: { pair: Pair; tier: PairTier; index: number }[] = [];
+    // Dentro da mesma confiança: aproximados pela menor diferença; os demais na ordem de audioPartners
+    const rank = (o: { pair: Pair; tier: PairTier; index: number }) =>
+      [o.tier, o.pair.approximate ? 1 : 0, o.tier === 2 || o.tier === 4 || o.tier === 5 ? o.pair.diffMs : 0, o.index];
+    const compare = (a: typeof options[number], b: typeof options[number]) => {
+      const ra = rank(a);
+      const rb = rank(b);
+      for (let i = 0; i < ra.length; i++) if (ra[i] !== rb[i]) return ra[i] - rb[i];
+      return 0;
+    };
+    const add = (pair: Pair, tier: PairTier) => {
+      options.push({ pair, tier, index: options.length });
+      const sorted = [...options].sort(compare);
+      const best = sorted[0];
+      const alternates = sorted
+        .slice(1)
+        .filter(o => o.tier <= MAX_EXTRA_DUB_TIER && o.pair.verified && !sameRelease(o.pair.audio, best.pair.audio))
+        .slice(0, MAX_EXTRA_DUBS)
+        .map(o => o.pair);
+      const entry = { pair: { ...best.pair, ...(alternates.length ? { alternates } : {}) }, tier: best.tier, order };
+      const at = found.findIndex(f => f.pair.video === video);
+      if (at >= 0) found[at] = entry;
+      else found.push(entry);
+    };
+    const exactShared = () => options.filter(o => o.tier === 0).length;
+    let attemptsAfterMain = 0;
 
     for (const audio of audioPartners(video, dubbed).slice(0, PAIR_MAX_ATTEMPTS)) {
+      // Duas dublagens exatas com idioma em comum: nada melhor viria; com uma, só mais algumas tentativas
+      if (exactShared() > MAX_EXTRA_DUBS) break;
+      if (exactShared() > 0 && attemptsAfterMain++ >= EXTRA_DUB_ATTEMPTS) break;
       const attempt: PairAttempt = { video: label(video), audio: label(audio), videoSec, ok: false };
       report.attempts.push(attempt);
       try {
@@ -410,10 +453,7 @@ export async function findPair(
           // Faixa sem etiqueta num arquivo dublado pelo nome/fonte: reserva, atrás de qualquer PT-BR marcado
           if (diffMs <= PAIR_APPROX_DIFF_MS) {
             attempt.reason = 'faixa sem etiqueta de idioma (reserva)';
-            const approx = diffMs > PAIR_MAX_DIFF_MS;
-            const prev = untagged as Pair | null;
-            const better = !prev || (prev.approximate && !approx) || (prev.approximate === approx && diffMs < prev.diffMs);
-            if (better) untagged = { video, audio, diffMs, approximate: approx, sharedLanguage: false, verified: true, dubLagMs };
+            add({ video, audio, diffMs, approximate: diffMs > PAIR_MAX_DIFF_MS, sharedLanguage: false, verified: true, dubLagMs }, 5);
           } else {
             attempt.reason = 'durações diferentes';
           }
@@ -423,24 +463,22 @@ export async function findPair(
           const pair = { video, audio, diffMs, approximate: false, sharedLanguage, verified: true, dubLagMs };
           if (dubMisaligned(probed)) {
             attempt.reason = 'exato, mas com a dublagem fora do vídeo no arquivo (reserva)';
-            if (!exactMisaligned) exactMisaligned = pair;
+            add(pair, 3);
             continue;
           }
           if (sharedLanguage) {
             attempt.ok = true;
-            return { pair, tier: 0 };
+            add(pair, 0);
+            continue;
           }
           // Exato, mas sem idioma em comum (dublagem só em português): segue procurando um "Dual"
           attempt.reason = 'exato, sem idioma em comum';
-          if (!exactWithoutShared) exactWithoutShared = pair;
+          add(pair, 1);
           continue;
         }
         if (diffMs <= PAIR_APPROX_DIFF_MS) {
           attempt.reason = 'aproximado';
-          const prev = approximate as Pair | null;
-          if (!prev || diffMs < prev.diffMs) {
-            approximate = { video, audio, diffMs, approximate: true, sharedLanguage, verified: true, dubLagMs };
-          }
+          add({ video, audio, diffMs, approximate: true, sharedLanguage, verified: true, dubLagMs }, sharedLanguage ? 2 : 4);
           continue;
         }
         attempt.reason = 'durações diferentes';
@@ -448,25 +486,11 @@ export async function findPair(
         attempt.reason = errorText(err);
         // Link direto que daqui não abre (o site recusa a Vercel): só a sincronia do app confere. Se o app
         // já tentou e também não abriu, o link não serve
-        if (audio.kind === 'http' && !audio.relayProbe?.failed && !unverified) {
-          unverified = { video, audio, diffMs: 0, approximate: true, sharedLanguage: false, verified: false };
+        if (audio.kind === 'http' && !audio.relayProbe?.failed && !options.some(o => o.tier === 6)) {
+          add({ video, audio, diffMs: 0, approximate: true, sharedLanguage: false, verified: false }, 6);
         }
       }
     }
-    // Uma dublagem alinhada com idioma em comum vem antes da dublagem fora do vídeo: o app compara o
-    // original dos dois arquivos e corrige o atraso fixo com precisão (Loki: 22 ms medidos, r=0,92), mas
-    // não consegue medir a dublagem contra o próprio original (r=0,08) e o português saía ~3 s adiantado
-    const approx = approximate as Pair | null;
-    const options: [Pair | null, PairTier][] = [
-      [exactWithoutShared, 1],
-      [approx?.sharedLanguage ? approx : null, 2],
-      [exactMisaligned, 3],
-      [approx, 4],
-      [untagged, 5],
-      [unverified, 6],
-    ];
-    const best = options.find(([p]) => p);
-    return best ? { pair: best[0]!, tier: best[1] } : null;
   }
 
   let timer: ReturnType<typeof setTimeout> | undefined;

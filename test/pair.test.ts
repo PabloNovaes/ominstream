@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { audioPartners, dubMisaligned, probe, editionOf, fpsOf, mp4Penalty, orderBySpeed, originOf, pairVideoPool, ptLagOf, sameSpeed } from '../lib/pair';
+import { audioPartners, dubMisaligned, findPair, probe, editionOf, fpsOf, mp4Penalty, orderBySpeed, originOf, pairVideoPool, ptLagOf, sameSpeed } from '../lib/pair';
 import type { Candidate } from '../lib/types';
 
 const candidate = (filename: string, kind: Candidate['kind'] = 'debrid'): Candidate => ({
@@ -144,4 +144,30 @@ test('link que o app não conseguiu abrir não serve de áudio', async () => {
   await assert.rejects(probe(zeus, { kind: 'http', url: zeus.url } as never), /não conseguiu abrir/);
   const badger = { ...candidate('FenixFlix Badger', 'http'), relayProbe: { durationSec: 7381.7, languages: ['por'] } };
   assert.equal((await probe(badger, { kind: 'http', url: badger.url } as never)).durationSec, 7381.7);
+});
+
+// findPair lê a configuração: só o segredo é obrigatório
+process.env.ADDON_SECRET ??= 'segredo-de-teste-1234567890';
+
+// O app lista cada dublagem no seletor de áudio: além da principal, o par leva a melhor outra que também serve
+test('par leva uma segunda dublagem de outro release; a que não bate a duração fica de fora', async () => {
+  const relay = (filename: string, durationSec: number, languages: string[]) =>
+    ({ ...candidate(filename, 'http'), relayProbe: { durationSec, languages } });
+  const video = relay('Show.S01E01.2160p.WEB-DL.DDP5.1.HDR.mkv', 2700, ['eng']);
+  const dubA = relay('Show.S01E01.1080p.WEB-DL.DUAL.mkv', 2700.2, ['eng', 'por']);
+  const dubB = relay('Show.S01E01.720p.WEB-DL.DUAL.mkv', 2700.4, ['eng', 'por']);
+  const longer = relay('Show.S01E01.1080p.WEBRip.DUAL.mkv', 2900, ['eng', 'por']);
+  const { pair } = await findPair([video], [dubA, longer, dubB], () => ({}) as never, undefined, 5000);
+  assert.equal(pair?.audio.filename, dubA.filename);
+  assert.deepEqual(pair?.alternates?.map(p => p.audio.filename), [dubB.filename]);
+});
+
+test('par sem outra dublagem que sirva não leva alternativas', async () => {
+  const relay = (filename: string, durationSec: number, languages: string[]) =>
+    ({ ...candidate(filename, 'http'), relayProbe: { durationSec, languages } });
+  const video = relay('Movie.2019.2160p.WEB-DL.mkv', 7200, ['eng']);
+  const dub = relay('Movie.2019.1080p.WEB-DL.DUAL.mkv', 7200.1, ['eng', 'por']);
+  const { pair } = await findPair([video], [dub], () => ({}) as never, undefined, 5000);
+  assert.equal(pair?.audio.filename, dub.filename);
+  assert.equal(pair?.alternates, undefined);
 });

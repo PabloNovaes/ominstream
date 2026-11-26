@@ -1,5 +1,6 @@
 import { cacheLife } from 'next/cache';
 import { getConfig } from './config';
+import { normalizeTitle } from './match';
 import type { ContentType } from './stremio';
 
 /**
@@ -85,6 +86,13 @@ export interface MovieInfo {
   year?: number;
   /** Títulos dos outros filmes da mesma coleção (original, en-US e pt-BR) */
   siblings: string[];
+  /** Duração em minutos (TMDB) */
+  runtime?: number;
+  /**
+   * Duração (min) de outros filmes com o mesmo nome: remakes e versões ("Como Treinar o Seu Dragão" de 2010 e
+   * o live action de 2025). Fontes que buscam só pelo título em português devolvem os dois sem dizer qual é
+   */
+  namesakeRuntimes: number[];
 }
 
 type TmdbCollection = { parts?: { id: number; title?: string; original_title?: string }[] };
@@ -94,7 +102,7 @@ export async function movieInfo(imdbId: string): Promise<MovieInfo> {
   'use cache';
   cacheLife('weeks');
 
-  const empty: MovieInfo = { titles: [], siblings: [] };
+  const empty: MovieInfo = { titles: [], siblings: [], namesakeRuntimes: [] };
   const { TMDB_API_KEY } = getConfig();
   if (!TMDB_API_KEY) return empty;
   try {
@@ -105,10 +113,10 @@ export async function movieInfo(imdbId: string): Promise<MovieInfo> {
     const movie = find.movie_results?.[0];
     if (!movie) return empty;
     const [pt, alt] = await Promise.all([
-      tmdbGet<{ title?: string; release_date?: string; belongs_to_collection?: { id: number } | null }>(
+      tmdbGet<{ title?: string; release_date?: string; runtime?: number; belongs_to_collection?: { id: number } | null }>(
         `movie/${movie.id}?language=pt-BR`,
         TMDB_API_KEY,
-      ).catch(() => ({ title: undefined, release_date: undefined, belongs_to_collection: null })),
+      ).catch(() => ({ title: undefined, release_date: undefined, runtime: undefined, belongs_to_collection: null })),
       tmdbGet<{ titles?: { title: string }[] }>(`movie/${movie.id}/alternative_titles`, TMDB_API_KEY).catch(() => ({ titles: [] })),
     ]);
     const titles = [movie.title, movie.original_title, pt.title, ...(alt.titles ?? []).map(a => a.title)];
@@ -129,10 +137,31 @@ export async function movieInfo(imdbId: string): Promise<MovieInfo> {
       }
     }
     const unique = (list: (string | undefined)[]) => [...new Set(list.filter((t): t is string => Boolean(t)))];
-    return { titles: unique(titles), year, siblings: unique(siblings) };
+    const namesakeRuntimes = await namesakeRuntimesOf(movie.id, [pt.title, movie.title], TMDB_API_KEY).catch(() => []);
+    return { titles: unique(titles), year, siblings: unique(siblings), runtime: pt.runtime || undefined, namesakeRuntimes };
   } catch {
     return empty;
   }
+}
+
+/** Duração dos outros filmes cujo título (pt-BR ou original) é igual a um dos nossos. */
+async function namesakeRuntimesOf(ownId: number, titles: (string | undefined)[], key: string): Promise<number[]> {
+  const wanted = new Set(titles.filter((t): t is string => Boolean(t)).map(normalizeTitle));
+  type Search = { results?: { id: number; title?: string; original_title?: string }[] };
+  const searches = await Promise.all(
+    [...wanted].map(q =>
+      tmdbGet<Search>(`search/movie?query=${encodeURIComponent(q)}&language=pt-BR`, key).catch(() => ({ results: [] }) as Search),
+    ),
+  );
+  const ids = new Set<number>();
+  for (const r of searches.flatMap(s => s.results ?? [])) {
+    if (r.id === ownId) continue;
+    if ([r.title, r.original_title].some(t => t && wanted.has(normalizeTitle(t)))) ids.add(r.id);
+  }
+  const runtimes = await Promise.all(
+    [...ids].slice(0, 4).map(id => tmdbGet<{ runtime?: number }>(`movie/${id}`, key).then(m => m.runtime).catch(() => undefined)),
+  );
+  return runtimes.filter((r): r is number => typeof r === 'number' && r > 0);
 }
 
 export async function tmdbGet<T>(path: string, key: string): Promise<T> {
