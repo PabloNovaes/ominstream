@@ -9,7 +9,7 @@ export type ContentType = "movie" | "series" | "undefined";
 
 export const MANIFEST = {
   id: "dev.pablonovaes.ominstream",
-  version: "0.11.0",
+  version: "0.12.0",
   name: "OminStream",
   description:
     "Agrega seus addons de stream, confirma o áudio em português (PT-BR) e mostra só os melhores links dublados.",
@@ -30,6 +30,8 @@ export const MANIFEST = {
       type: c.type,
       id: c.id,
       name: c.name,
+      // Catálogos só da tela Descobrir não viram seção da tela inicial
+      ...(c.discoverOnly ? { showInHome: false } : {}),
       // Listas fechadas (Top 10) não têm próxima página. O tamanho da página vai declarado:
       // sem ele o app pula de 100 em 100 e perde 4 de cada 5 páginas
       ...(c.limit ? {} : { pageSize: PAGE_SIZE }),
@@ -39,6 +41,10 @@ export const MANIFEST = {
           { name: "skip", isRequired: false },
           // Filtro de gênero da tela Descobrir (o app monta o seletor com estas opções)
           ...(c.genres ? [{ name: "genre", isRequired: false, options: c.genres.map((g) => g.name) }] : []),
+          // Filtro "Ordenar" da tela Descobrir (a primeira opção é a padrão)
+          ...(c.sorts
+            ? [{ name: "sort", isRequired: false, options: c.sorts.map((o) => o.name), default: c.sorts[0].name }]
+            : []),
         ],
     })),
     // Busca: só aparece quando há termo (não vira seção na tela inicial)

@@ -82,17 +82,81 @@ type CatalogDef = {
   id: string;
   type: ContentType;
   name: string;
-  /** caminho e parâmetros da API do TMDB para uma página; `genreId` vem do filtro da tela Descobrir */
-  source: (page: number, genreId?: number) => string;
+  /**
+   * caminho e parâmetros da API do TMDB para uma página; `genreId` e `sort` vêm dos filtros da
+   * tela Descobrir
+   */
+  source: (page: number, genreId?: number, sort?: SortOption) => string;
   /** gêneros oferecidos no filtro (sem: o catálogo não filtra) */
   genres?: GenreOption[];
+  /** ordenações oferecidas no filtro "Ordenar" (a primeira é a padrão) */
+  sorts?: SortOption[];
+  /** só na tela Descobrir, não vira seção da tela inicial */
+  discoverOnly?: boolean;
   /** lista fechada (ex.: Top 10): só os N primeiros, sem rolagem infinita */
   limit?: number;
 };
 
 const isoDate = (d: Date) => d.toISOString().slice(0, 10);
 
+/** Ordenação do filtro "Ordenar" da tela Descobrir: o app mostra o nome; o servidor monta a consulta */
+export type SortOption = { name: string; query: (type: ContentType) => string };
+
+const todayIso = () => isoDate(new Date());
+
+const MOVIE_SORTS: SortOption[] = [
+  { name: "Mais populares", query: () => "sort_by=popularity.desc&vote_count.gte=50" },
+  {
+    name: "Lançamentos",
+    // Pela data de lançamento no Brasil (cinema, digital ou mídia física), só os já lançados,
+    // ignorando os quase desconhecidos
+    query: () =>
+      `region=BR&with_release_type=3|4|5&release_date.lte=${todayIso()}&sort_by=release_date.desc&vote_count.gte=10`,
+  },
+  { name: "Mais bem avaliados", query: () => "sort_by=vote_average.desc&vote_count.gte=500" },
+  { name: "Maiores bilheterias", query: () => "sort_by=revenue.desc" },
+];
+
+const SERIES_SORTS: SortOption[] = [
+  { name: "Mais populares", query: () => "sort_by=popularity.desc&vote_count.gte=50" },
+  {
+    name: "Lançamentos",
+    query: () => `first_air_date.lte=${todayIso()}&sort_by=first_air_date.desc&vote_count.gte=10`,
+  },
+  { name: "Mais bem avaliadas", query: () => "sort_by=vote_average.desc&vote_count.gte=300" },
+];
+
+/** Catálogo completo da tela Descobrir: qualquer gênero, em qualquer ordenação */
+function exploreSource(type: ContentType) {
+  const path = type === "movie" ? "movie" : "tv";
+  const sorts = type === "movie" ? MOVIE_SORTS : SERIES_SORTS;
+  return (page: number, genreId?: number, sort?: SortOption) => {
+    const genre = genreId ? `&with_genres=${genreId}` : "";
+    const order = (sort ?? sorts[0]).query(type);
+    return `discover/${path}?language=pt-BR&${order}${genre}&include_adult=false&page=${page}`;
+  };
+}
+
 export const CATALOGS: CatalogDef[] = [
+  // Tela Descobrir: filmes e séries de todos os gêneros, com filtro de gênero e ordenação
+  {
+    id: "omin-explorar",
+    type: "movie",
+    name: "Todos os filmes",
+    discoverOnly: true,
+    genres: MOVIE_GENRE_OPTIONS,
+    sorts: MOVIE_SORTS,
+    source: exploreSource("movie"),
+  },
+  {
+    id: "omin-explorar",
+    type: "series",
+    name: "Todas as séries",
+    discoverOnly: true,
+    genres: SERIES_GENRE_OPTIONS,
+    sorts: SERIES_SORTS,
+    source: exploreSource("series"),
+  },
   // Top 10: o app reconhece o "top10" no id e mostra a fileira com os números de posição.
   // O TMDB não tem audiência; os mais populares entre os títulos em streaming no Brasil são a aproximação.
   {
@@ -213,12 +277,16 @@ export async function catalogPage(
   skip = 0,
   /** nome do gênero escolhido no filtro (como o manifesto o oferece) */
   genre?: string,
+  /** nome da ordenação escolhida no filtro "Ordenar" */
+  sort?: string,
 ): Promise<MetaPreview[]> {
   const def = CATALOGS.find((c) => c.id === id && c.type === type);
   if (!def) return [];
   const genreId = genre ? def.genres?.find((g) => g.name === genre)?.id : undefined;
   // Gênero que este catálogo não oferece: lista vazia, não a lista sem filtro (o app mostraria o gênero errado)
   if (genre && !genreId) return [];
+  // Ordenação desconhecida: a padrão do catálogo
+  const sortName = sort && def.sorts?.some((o) => o.name === sort) ? sort : undefined;
   if (def.limit) {
     if (skip > 0) return [];
     const items = (await cachedCatalogPage(id, type, 1)).slice(0, def.limit);
@@ -229,7 +297,7 @@ export async function catalogPage(
   // O app soma ao skip os itens que recebeu: uma página com itens sem capa descartados chega
   // com skip um pouco abaixo do múltiplo de 20 ("19"), e ela é a próxima, não a mesma de novo
   const page = Math.ceil(skip / PAGE_SIZE) + 1;
-  return cachedCatalogPage(id, type, page, genreId);
+  return cachedCatalogPage(id, type, page, genreId, sortName);
 }
 
 async function cachedCatalogPage(
@@ -237,12 +305,14 @@ async function cachedCatalogPage(
   type: ContentType,
   page: number,
   genreId?: number,
+  sortName?: string,
 ): Promise<MetaPreview[]> {
   "use cache";
   cacheLife("hours");
   const def = CATALOGS.find((c) => c.id === id && c.type === type)!;
+  const sort = sortName ? def.sorts?.find((o) => o.name === sortName) : undefined;
   const data = await tmdbGet<TmdbPage>(
-    def.source(page, genreId),
+    def.source(page, genreId, sort),
     getConfig().TMDB_API_KEY!,
   );
   return data.results
