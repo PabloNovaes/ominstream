@@ -105,11 +105,11 @@ const schema = z.object({
   PAIR_BUDGET_MS: int(6000),
   // 4K sem áudio PT-BR mostrados no fim da lista, com o áudio original (0 = só o que toca dublado)
   UNDUBBED_4K_RESULTS: int(0),
-  // Vagas por resolução na lista ("2160:3,1080:3"); resoluções fora da lista não aparecem (sem 720: nem 720p nem
-  // resolução desconhecida)
+  // Vagas por resolução na lista ("2160:3,1080:3,720:1"); resoluções fora da lista não aparecem (sem 720: nem 720p
+  // nem resolução desconhecida). O 720p traz as dublagens DUAL 5.1 do BLUDV
   RESULTS_PER_RESOLUTION: z
     .string()
-    .default('2160:3,1080:3')
+    .default('2160:3,1080:3,720:1')
     .transform((raw, ctx) => {
       const quotas = new Map<number, number>();
       for (const part of raw.split(',').map(p => p.trim()).filter(Boolean)) {

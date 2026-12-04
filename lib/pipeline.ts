@@ -199,8 +199,55 @@ export async function getStreams(
     })
     : null;
   const dubbed = verification?.kept ?? sortedDubbed;
-  const ranked = pickByResolution(dubbed, config.RESULTS_PER_RESOLUTION);
-  const { pairs, tiers, report: pairReport } = await pairSearch;
+  let ranked = pickByResolution(dubbed, config.RESULTS_PER_RESOLUTION);
+  let { pairs, tiers, report: pairReport } = await pairSearch;
+
+  // Último recurso: há dublagem, mas nada dela entraria na lista (a cota de resolução barra DVDs e arquivos sem
+  // resolução, e os 1080p sem dublagem têm outra velocidade: dublagem a 29,97 qps × vídeo a 25 ou 23,976).
+  // A imagem deixa de importar: 1º par com um vídeo de qualquer resolução na velocidade da dublagem, 2º os
+  // próprios arquivos dublados (Gumball T1E34)
+  let usedLastResort = false;
+  if (!ranked.length && !pairs.length && sortedDubbed.length) {
+    usedLastResort = true;
+    const last = await lastResort();
+    ranked = last.ranked;
+    pairs = last.pairs;
+    tiers = last.tiers;
+    if (last.report) pairReport = pairReport ? { ...pairReport, attempts: [...pairReport.attempts, ...last.report.attempts], ms: pairReport.ms + last.report.ms } : last.report;
+  }
+
+  async function lastResort() {
+    const lowVideos = sortByVideoFidelity(
+      scored.filter(c => c.audio.score < config.HEURISTIC_MIN_SCORE && (c.resolution ?? 0) < 1080),
+    );
+    const search = config.PAIR_ENABLED && lowVideos.length
+      ? await findPair(lowVideos, sortedDubbed, payloadOf, clientIp, pairBudgetMs, 1)
+      : null;
+    // Só par de confiança (tier 0 a 2): um par de reserva, com durações que diferem, sai pior que o arquivo dublado inteiro
+    const solid = search ? search.pairs.map((pair, i) => ({ pair, tier: search.tiers[i] })).filter(x => x.tier <= 2) : [];
+    if (solid.length) return { ranked: [] as Candidate[], pairs: solid.map(x => x.pair), tiers: solid.map(x => x.tier), report: search!.report };
+    // Os próprios arquivos dublados, sem cota de resolução (conferindo as faixas, se der)
+    const anyResolution = new Map([[2160, 2], [1080, 2], [720, 2]]);
+    const checked = config.VERIFY_AUDIO_ENABLED && config.TORBOX_API_KEY
+      ? await verifyDubbed(sortedDubbed, {
+        quotas: anyResolution,
+        maxProbes: config.VERIFY_AUDIO_MAX,
+        budgetMs: verifyBudgetMs,
+        readAudio: async c => {
+          const probed = await probe(c, payloadOf(c), clientIp);
+          const { ptAudio, noPtAudio, audio } = probed;
+          if (ptAudio && dubMisaligned(probed)) return { verdict: 'misaligned', audio };
+          return { verdict: ptAudio ? 'pt-br' : noPtAudio ? 'other' : 'unknown', audio };
+        },
+      })
+      : null;
+    return {
+      ranked: pickByResolution(checked?.kept ?? sortedDubbed, anyResolution),
+      pairs: [] as Pair[],
+      tiers: [] as PairTier[],
+      report: search?.report,
+    };
+  }
 
   // Bloco 4K, do que dá para garantir mais ao que dá para garantir menos: dublados conferidos, pares exatos,
   // dublados só pelo nome, pares aproximados e links que podem não tocar. Para completar MIN_4K_OPTIONS,
@@ -225,7 +272,13 @@ export async function getStreams(
 
   // Nenhuma dublagem BR (nem par): uma opção só, a de melhor imagem e melhor áudio no idioma original
   const noDub = !ranked.length && !pairs.length;
-  const original = noDub ? sortByOriginalQuality(scored).slice(0, 1) : [];
+  // Último recurso: as dublagens são DVD/stereo, então a melhor imagem e o melhor áudio (5.1) no idioma original
+  // seguem na lista, depois delas
+  const original = noDub
+    ? sortByOriginalQuality(scored).slice(0, 1)
+    : usedLastResort
+      ? sortByOriginalQuality(scored.filter(c => c.audio.score < config.HEURISTIC_MIN_SCORE)).slice(0, 1)
+      : [];
 
   // 4K sem dublagem, com o áudio original, para completar o bloco 4K (e UNDUBBED_4K_RESULTS, se maior)
   let undubbed: Candidate[] = [];
