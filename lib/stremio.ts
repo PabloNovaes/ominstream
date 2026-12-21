@@ -60,10 +60,11 @@ export const MANIFEST = {
 
 export type StreamRequest = {
   type: ContentType;
-  imdbId: string;
+  /** O título: "tt123" (IMDb) ou, quando ele não tem ID do IMDb, "tmdb:456" */
+  titleId: string;
   season?: number;
   episode?: number;
-  /** id no formato que as fontes entendem: "tt123" ou "tt123:1:2" */
+  /** id no formato que as fontes entendem: "tt123", "tt123:1:2" ou "tmdb:456" (só as fontes que aceitam TMDB acham) */
   stremioId: string;
 };
 
@@ -104,21 +105,25 @@ export function parseStreamRequest(
   };
 }
 
-/** Monta o pedido final, já com o ID do IMDb que as fontes usam. */
+/**
+ * Monta o pedido final, com o ID do IMDb que todas as fontes usam. Sem ele (filmes e séries pequenos, como os do
+ * Mundo Bita, só estão no TMDB), segue com "tmdb:<id>", que parte das fontes aceita (FenixFlix, BestCine...).
+ */
 export function toStreamRequest(
   incoming: IncomingRequest,
-  imdbId: string,
+  imdbId: string | null,
 ): StreamRequest {
+  const titleId = imdbId ?? `tmdb:${incoming.baseId}`;
   const suffix =
     incoming.season !== undefined
       ? `:${incoming.season}:${incoming.episode}`
       : "";
   return {
     type: incoming.type,
-    imdbId,
+    titleId,
     season: incoming.season,
     episode: incoming.episode,
-    stremioId: `${imdbId}${suffix}`,
+    stremioId: `${titleId}${suffix}`,
   };
 }
 

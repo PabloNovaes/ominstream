@@ -51,22 +51,18 @@ async function fromMetaAddon(type: ContentType, tmdbId: string, manifestUrl: str
 }
 
 /**
- * Títulos de uma série (inglês, original, português e alternativos) a partir do ID do IMDb,
+ * Títulos de uma série (inglês, original, português e alternativos) a partir do ID ("tt…" ou "tmdb:…"),
  * para recusar episódios de outras séries com nome parecido. Sem chave do TMDB: lista vazia
  * (a validação de título é pulada).
  */
-export async function seriesTitles(imdbId: string): Promise<string[]> {
+export async function seriesTitles(titleId: string): Promise<string[]> {
   'use cache';
   cacheLife('weeks');
 
   const { TMDB_API_KEY } = getConfig();
   if (!TMDB_API_KEY) return [];
   try {
-    const find = await tmdbGet<{ tv_results?: { id: number; name: string; original_name: string }[] }>(
-      `find/${imdbId}?external_source=imdb_id`,
-      TMDB_API_KEY,
-    );
-    const show = find.tv_results?.[0];
+    const show = await findTmdb<{ id: number; name: string; original_name: string }>('tv', titleId, TMDB_API_KEY);
     if (!show) return [];
     const [pt, alt] = await Promise.all([
       tmdbGet<{ name?: string }>(`tv/${show.id}?language=pt-BR`, TMDB_API_KEY).catch(() => ({ name: undefined })),
@@ -98,7 +94,7 @@ export interface MovieInfo {
 type TmdbCollection = { parts?: { id: number; title?: string; original_title?: string }[] };
 
 /** Títulos, ano e filmes irmãos (coleção) de um filme, para separar os arquivos dele dos de continuações. */
-export async function movieInfo(imdbId: string): Promise<MovieInfo> {
+export async function movieInfo(titleId: string): Promise<MovieInfo> {
   'use cache';
   cacheLife('weeks');
 
@@ -106,11 +102,7 @@ export async function movieInfo(imdbId: string): Promise<MovieInfo> {
   const { TMDB_API_KEY } = getConfig();
   if (!TMDB_API_KEY) return empty;
   try {
-    const find = await tmdbGet<{ movie_results?: { id: number; title: string; original_title: string }[] }>(
-      `find/${imdbId}?external_source=imdb_id`,
-      TMDB_API_KEY,
-    );
-    const movie = find.movie_results?.[0];
+    const movie = await findTmdb<{ id: number; title: string; original_title: string }>('movie', titleId, TMDB_API_KEY);
     if (!movie) return empty;
     const [pt, alt] = await Promise.all([
       tmdbGet<{ title?: string; release_date?: string; runtime?: number; belongs_to_collection?: { id: number } | null }>(
@@ -164,6 +156,16 @@ async function namesakeRuntimesOf(ownId: number, titles: (string | undefined)[],
   return runtimes.filter((r): r is number => typeof r === 'number' && r > 0);
 }
 
+/**
+ * O título no TMDB (nomes em inglês e original), a partir de "tt123" (busca pelo IMDb) ou "tmdb:456" (direto:
+ * títulos sem ID do IMDb). Null quando não existe.
+ */
+async function findTmdb<T extends { id: number }>(kind: 'movie' | 'tv', titleId: string, key: string): Promise<T | null> {
+  if (titleId.startsWith('tmdb:')) return tmdbGet<T>(`${kind}/${titleId.slice(5)}`, key);
+  const find = await tmdbGet<{ movie_results?: T[]; tv_results?: T[] }>(`find/${titleId}?external_source=imdb_id`, key);
+  return (kind === 'movie' ? find.movie_results : find.tv_results)?.[0] ?? null;
+}
+
 export async function tmdbGet<T>(path: string, key: string): Promise<T> {
   const isBearer = key.length > 40;
   const url = new URL(`https://api.themoviedb.org/3/${path}`);
@@ -182,15 +184,14 @@ export type EpisodeName = { season: number; episode: number; names: string[] };
  * Nomes de todos os episódios da série (pt-BR e inglês), para reconhecer o episódio pelo título no
  * nome do arquivo quando ele não traz a temporada ("01 - O Circo de Lembranças de Monty Burns.mp4").
  */
-export async function seriesEpisodeNames(imdbId: string): Promise<EpisodeName[]> {
+export async function seriesEpisodeNames(titleId: string): Promise<EpisodeName[]> {
   'use cache';
   cacheLife('weeks');
 
   const { TMDB_API_KEY } = getConfig();
   if (!TMDB_API_KEY) return [];
   try {
-    const find = await tmdbGet<{ tv_results?: { id: number }[] }>(`find/${imdbId}?external_source=imdb_id`, TMDB_API_KEY);
-    const showId = find.tv_results?.[0]?.id;
+    const showId = (await findTmdb<{ id: number }>('tv', titleId, TMDB_API_KEY))?.id;
     if (!showId) return [];
     const tv = await tmdbGet<{ seasons?: { season_number: number }[] }>(`tv/${showId}`, TMDB_API_KEY);
     const seasons = (tv.seasons ?? []).map(x => x.season_number).filter(n => n > 0);

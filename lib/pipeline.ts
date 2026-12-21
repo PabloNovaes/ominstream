@@ -356,10 +356,10 @@ type TitleInfo =
 
 async function loadTitleInfo(req: StreamRequest): Promise<TitleInfo> {
   if (req.type === 'series' && req.season !== undefined && req.episode !== undefined) {
-    const [titles, episodeNames] = await Promise.all([seriesTitles(req.imdbId), seriesEpisodeNames(req.imdbId)]);
+    const [titles, episodeNames] = await Promise.all([seriesTitles(req.titleId), seriesEpisodeNames(req.titleId)]);
     return { kind: 'series', titles, episodeNames };
   }
-  if (req.type === 'movie') return { kind: 'movie', info: await movieInfo(req.imdbId) };
+  if (req.type === 'movie') return { kind: 'movie', info: await movieInfo(req.titleId) };
   return { kind: 'none' };
 }
 

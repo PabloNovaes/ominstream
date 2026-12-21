@@ -14,9 +14,10 @@ export async function resolveStreamRequest(
   const rawId = decodeURIComponent(id).replace(/\.json$/, '');
   const incoming = parseStreamRequest(type, id);
   if (!incoming) return { empty: 'formato de ID não reconhecido', rawId };
-  // Títulos do catálogo do TMDB chegam como "tmdb:<id>": as fontes só entendem IMDb
+  // Títulos do catálogo do TMDB chegam como "tmdb:<id>": quase todas as fontes só entendem IMDb. Sem ID do IMDb
+  // (títulos pequenos, só no TMDB), o pedido segue com o do TMDB: antes a lista saía vazia sem consultar ninguém,
+  // e FenixFlix e BestCine têm esses títulos dublados
   const imdbId = incoming.idType === 'imdb' ? incoming.baseId : await tmdbToImdb(incoming.type, incoming.baseId);
-  if (!imdbId) return { empty: 'sem ID do IMDb correspondente', rawId };
   return { request: toStreamRequest(incoming, imdbId), rawId };
 }
 
