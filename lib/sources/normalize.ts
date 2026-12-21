@@ -58,10 +58,14 @@ function extractFileIdx(stream: RawStream, infoHash?: string): number | undefine
   }
 }
 
+const QUALITY_ONLY_RE = /^\s*(?:\d{3,4}p|[48]k|uhd|fhd|hd|sd)\s*$/i;
+
 /** Nome do arquivo: behaviorHints.filename ou a primeira linha que pareça nome de arquivo/release. */
 function extractFilename(stream: RawStream, text: string): string | undefined {
   const hinted = stream.behaviorHints?.filename?.split('|^|')[0]; // PenguPlay concatena metadados com "|^|"
-  if (hinted) return hinted;
+  // FenixFlix manda só a resolução ("1080p"): não é nome de arquivo, e o filtro de episódio lia "108" como
+  // o número do episódio e descartava todos os links de série
+  if (hinted && !QUALITY_ONLY_RE.test(hinted)) return hinted;
   const lines = text
     .split('\n')
     // Remove ícones e rótulos entre colchetes no início ("[FSL] [💾 9.45 GB] Nome.mkv", "📄 Nome.mkv")
