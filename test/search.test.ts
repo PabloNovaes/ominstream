@@ -75,3 +75,16 @@ test('"+" vale "mais" e as palavras podem vir do título em português e do orig
   assert.ok(titleMatch(second, '2 fast 2 furious') >= 60);
   assert.equal(titleMatch({ id: 9799, title: 'Velozes e Furiosos', original_title: 'The Fast and the Furious' }, 'velozes e furiosos 2'), 0);
 });
+
+test('"mundo bita": títulos sem votos ficam quando o nome bate (exato ou começa com)', async () => {
+  const { keepSearchResult } = await import('../lib/catalog');
+  const poster = '/p.jpg';
+  assert.equal(keepSearchResult({ id: 67809, name: 'Mundo Bita', poster_path: poster, vote_count: 0 }, 'mundo bita'), true);
+  assert.equal(keepSearchResult({ id: 206564, name: 'Mundo Bita: Imagine-se', poster_path: poster, vote_count: 0 }, 'mundo bita'), true);
+  // Só contém o termo e quase sem votos: continua fora (curtas, vídeos caseiros)
+  assert.equal(keepSearchResult({ id: 1, title: 'Os Bastidores do Mundo Bita', poster_path: poster, vote_count: 1 }, 'mundo bita'), false);
+  // Sem capa: fora mesmo com o nome exato
+  assert.equal(keepSearchResult({ id: 2, name: 'Mundo Bita', vote_count: 0 }, 'mundo bita'), false);
+  // Com votos, segue como antes
+  assert.equal(keepSearchResult({ id: 3, title: 'Bita e o Corpo Humano', poster_path: poster, vote_count: 6 }, 'mundo bita'), true);
+});

@@ -459,6 +459,16 @@ export async function searchRow(
   return pick.map((r) => r.preview);
 }
 
+/**
+ * Sem capa ou quase sem votos: curtas, making-ofs, vídeos caseiros. Mas o título que é o termo buscado (ou
+ * começa com ele) fica mesmo sem votos: séries infantis e nacionais quase não são votadas no TMDB ("Mundo
+ * Bita" tem 0 votos e sumia da busca).
+ */
+export function keepSearchResult(item: TmdbItem, query: string): boolean {
+  if (!item.poster_path) return false;
+  return (item.vote_count ?? 0) >= 5 || titleMatch(item, query) >= STRONG_MATCH;
+}
+
 /** Busca de um tipo, ordenada e com a pontuação de cada item. Em cache por algumas horas. */
 async function rankedSearch(
   type: ContentType,
@@ -482,8 +492,7 @@ async function rankedSearch(
     pages
       .flatMap((p) => p.results)
       .filter((item) => !seen.has(item.id) && seen.add(item.id))
-      // Sem capa ou quase sem votos: curtas, making-ofs, vídeos caseiros
-      .filter((item) => item.poster_path && (item.vote_count ?? 0) >= 5)
+      .filter((item) => keepSearchResult(item, query))
       .map((item) => ({ item, score: searchScore(item, query) }))
       .filter(({ score }) => score > 0)
       .sort((a, b) => b.score - a.score)
