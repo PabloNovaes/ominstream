@@ -1,5 +1,6 @@
 import { cacheLife } from 'next/cache';
 import { getConfig } from './config';
+import { titleLogo } from './catalog';
 import { tmdbGet } from './ids';
 import type { ContentType } from './stremio';
 
@@ -24,6 +25,7 @@ type TmdbMovie = {
   runtime?: number;
   genres?: TmdbGenre[];
   vote_average?: number;
+  vote_count?: number;
   imdb_id?: string;
 };
 type TmdbTv = {
@@ -36,6 +38,7 @@ type TmdbTv = {
   status?: string;
   genres?: TmdbGenre[];
   vote_average?: number;
+  vote_count?: number;
   seasons: { season_number: number; episode_count: number }[];
   external_ids?: { imdb_id?: string };
 };
@@ -54,7 +57,40 @@ type TmdbSeason = {
 export type Meta = Record<string, unknown> & { id: string; type: ContentType; name: string };
 
 const year = (date?: string) => date?.slice(0, 4);
-const rating = (v?: number) => (v ? v.toFixed(1) : undefined);
+/** Votos no TMDB a partir dos quais a média dele vale como nota (abaixo, a do IMDb, se houver) */
+export const MIN_TMDB_VOTES = 20;
+const CINEMETA = 'https://v3-cinemeta.strem.io';
+
+/**
+ * Nota do título: a média do TMDB quando ele tem votos suficientes. Títulos pequenos quase não são votados lá
+ * ("Mundo Bita": 0 votos no TMDB, 8.1 no IMDb), então vale a do IMDb (pelo Cinemeta). Sem nenhuma das duas, a
+ * do TMDB só com 5+ votos: um voto só (9.0 em "Bita e o Corpo Humano") não diz nada.
+ */
+export function pickRating(tmdb: { average?: number; count?: number }, imdb?: string): string | undefined {
+  const count = tmdb.count ?? 0;
+  if (tmdb.average && count >= MIN_TMDB_VOTES) return tmdb.average.toFixed(1);
+  if (imdb && Number(imdb) > 0) return Number(imdb).toFixed(1);
+  if (tmdb.average && count >= 5) return tmdb.average.toFixed(1);
+  return undefined;
+}
+
+/** Nota do IMDb pelo Cinemeta, só quando o TMDB tem poucos votos (evita uma consulta a mais). */
+async function rating(type: ContentType, tmdb: { vote_average?: number; vote_count?: number }, imdbId?: string) {
+  const enough = (tmdb.vote_count ?? 0) >= MIN_TMDB_VOTES;
+  const imdb = !enough && imdbId ? await cinemetaRating(type, imdbId) : undefined;
+  return pickRating({ average: tmdb.vote_average, count: tmdb.vote_count }, imdb);
+}
+
+async function cinemetaRating(type: ContentType, imdbId: string): Promise<string | undefined> {
+  try {
+    const res = await fetch(`${CINEMETA}/meta/${type}/${imdbId}.json`, { signal: AbortSignal.timeout(4000) });
+    if (!res.ok) return undefined;
+    const body = (await res.json()) as { meta?: { imdbRating?: string } };
+    return body.meta?.imdbRating || undefined;
+  } catch {
+    return undefined;
+  }
+}
 
 /**
  * Nunca lança: falhas viram null (e não ficam em cache, ver tmdbMetaCached).
@@ -92,6 +128,10 @@ async function tmdbMetaCached(type: ContentType, id: string): Promise<Meta> {
   {
     if (type === 'movie') {
       const m = await tmdbGet<TmdbMovie>(`movie/${tmdbId}?language=pt-BR`, TMDB_API_KEY);
+      const [imdbRating, logo] = await Promise.all([
+        rating('movie', m, m.imdb_id),
+        titleLogo(`tmdb:${tmdbId}`, 'movie'),
+      ]);
       return {
         id,
         type,
@@ -100,17 +140,22 @@ async function tmdbMetaCached(type: ContentType, id: string): Promise<Meta> {
         description: m.overview || undefined,
         poster: m.poster_path ? `${IMG}/w780${m.poster_path}` : undefined,
         background: m.backdrop_path ? `${IMG}/original${m.backdrop_path}` : undefined,
+        logo,
         releaseInfo: year(m.release_date),
         released: m.release_date ? `${m.release_date}T00:00:00.000Z` : undefined,
         runtime: m.runtime ? `${m.runtime} min` : undefined,
         genres: m.genres?.map(g => g.name),
-        imdbRating: rating(m.vote_average),
+        imdbRating,
       };
     }
 
     const tv = await tmdbGet<TmdbTv>(`tv/${tmdbId}?language=pt-BR&append_to_response=external_ids`, TMDB_API_KEY);
     // Temporada 0 = especiais/extras: fica de fora para não poluir a lista
     const seasonNumbers = tv.seasons.map(s => s.season_number).filter(n => n > 0);
+    const ratingAndLogo = Promise.all([
+      rating('series', tv, tv.external_ids?.imdb_id),
+      titleLogo(`tmdb:${tmdbId}`, 'series'),
+    ]);
     const seasons = await Promise.all(
       seasonNumbers.map(n =>
         tmdbGet<TmdbSeason>(`tv/${tmdbId}/season/${n}?language=pt-BR`, TMDB_API_KEY).catch(() => ({ episodes: [] })),
@@ -129,6 +174,7 @@ async function tmdbMetaCached(type: ContentType, id: string): Promise<Meta> {
         thumbnail: ep.still_path ? `${IMG}/original${ep.still_path}` : undefined,
       }));
 
+    const [imdbRating, logo] = await ratingAndLogo;
     const first = year(tv.first_air_date);
     const last = tv.status === 'Ended' || tv.status === 'Canceled' ? year(tv.last_air_date) : '';
     return {
@@ -139,9 +185,10 @@ async function tmdbMetaCached(type: ContentType, id: string): Promise<Meta> {
       description: tv.overview || undefined,
       poster: tv.poster_path ? `${IMG}/w780${tv.poster_path}` : undefined,
       background: tv.backdrop_path ? `${IMG}/original${tv.backdrop_path}` : undefined,
+      logo,
       releaseInfo: first ? `${first}-${last ?? ''}` : undefined,
       genres: tv.genres?.map(g => g.name),
-      imdbRating: rating(tv.vote_average),
+      imdbRating,
       videos,
     };
   }

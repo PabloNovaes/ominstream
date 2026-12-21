@@ -339,7 +339,7 @@ function logoLangRank(l: TmdbLogo): number {
  * Logo de um título no TMDB: o melhor idioma (pt-BR primeiro), PNG antes de SVG (nem todo
  * app do Stremio desenha SVG), depois o mais votado e, empatado, o de maior resolução.
  */
-async function titleLogo(
+export async function titleLogo(
   id: string,
   type: ContentType,
 ): Promise<string | undefined> {
