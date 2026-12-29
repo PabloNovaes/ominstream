@@ -214,8 +214,12 @@ export const CATALOGS: CatalogDef[] = [
       type: "movie",
       // "Filmes de comédia": o nome sozinho ("Comédia") não diz que a fileira é de filmes
       name: `Filmes de ${g.name.toLowerCase()}`,
-      source: (page) =>
-        `discover/movie?language=pt-BR&region=BR&with_genres=${g.id}&sort_by=popularity.desc&vote_count.gte=100&include_adult=false&page=${page}`,
+      // Mesmo filtro "Ordenar" da exploração; sem escolha, a ordem de sempre da fileira da tela inicial
+      sorts: MOVIE_SORTS,
+      source: (page, _genreId, sort) =>
+        sort
+          ? `discover/movie?language=pt-BR&with_genres=${g.id}&${sort.query("movie")}&include_adult=false&page=${page}`
+          : `discover/movie?language=pt-BR&region=BR&with_genres=${g.id}&sort_by=popularity.desc&vote_count.gte=100&include_adult=false&page=${page}`,
     }),
   ),
 ];
