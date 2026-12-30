@@ -38,6 +38,11 @@ const unlikely = (t: string) => scoreText(t).score < 50;
 test('texto: "Rus.Dub" NÃO é dublado em português', () =>
   assert.ok(unlikely('Dune.Part.Two.2024.2160p.WEB-DL.DV.HDR.H.265.DDP5.1.Atmos.Rus.Dub.5.1.Gavrilla.mkv')));
 test('texto: "Dual Audio [Hindi-English]"', () => assert.ok(unlikely('Movie.2024.1080p.WEB-DL.Dual.Audio.[Hindi-English].mkv')));
+test('texto: DUAL de site indiano é hindi + inglês (The Mosquito Bowl, 4kHdHub)', () => {
+  assert.ok(unlikely('The.Mosquito.Bowl.2026.2160p.NF.WEB-DL.DUAL.DDP5.1.Atmos.DV.HDR.H.265-4kHdHub.Com.mkv'));
+  assert.ok(unlikely('Movie.2024.1080p.WEB-DL.DUAL.DDP5.1.H.264-HDHub4u.Ms.mkv'));
+  assert.ok(likely('Filme.2024.1080p.WEB-DL.DUBLADO.DUAL-HDHub4u.mkv')); // português declarado ainda vale
+});
 test('texto: ENG.LATINO', () =>
   assert.ok(unlikely('Dune.Part.Two.2024.2160p.WEB-DL.DV.HDR10.PLUS.ENG.LATINO.DDP5.1.Atmos.H265.MKV-BEN.THE.MEN.mkv')));
 test('texto: MediaFusion com lista sem português', () =>

@@ -47,6 +47,10 @@ const LEGENDADO = /\blegendad[oa]\b|\bleg\b/i;
 const OTHER_LANGS =
   /\b(rus|russian|ukr|ukrainian|hin|hindi|tam|tamil|tel|telugu|kan|kannada|mal|malayalam|latino|lat|castellano|spa|esp|spanish|ita|italian|ger|german|deu|fre|french|vff|vf2|vfq|vfi|truefrench|pol|polish|cze|czech|tur|turkish|kor|korean|jpn|japanese|chi|chinese|ara|arabic)\b/i;
 const OTHER_DUB = /\b(rus|ukr|hin|hindi|lat|latino|ita|ger|fre|spa)[ .-]?dub\b/i;
+// Sites/grupos indianos: o "DUAL" deles é hindi + inglês, nunca português (The Mosquito Bowl: o 4K
+// "WEB-DL.DUAL...-4kHdHub.Com" do PenguPlay trazia English + Hindi)
+const INDIAN_SOURCE =
+  /hdhub|vegamovies|katmovie|moviesmod|mkvcinemas|bollyflix|filmyzilla|filmyfly|9xmovies|dotmovies|hdmovies4u|moviesflix|themoviesboss|skymovieshd|\bmlsbd\b/i;
 // Espanhol colado em outra palavra, sem fronteira ("Dual.PrimerLatino", "AudioCastellano")
 const SPANISH_GLUED = /latino|castellano/i;
 // Português de Portugal no nome/descrição; e o que só existe em release brasileiro
@@ -74,7 +78,7 @@ export function scoreText(text: string, brGroups: string[] = []): TextScore {
   };
 
   const strongPt = STRONG_PT.test(text);
-  const otherLang = OTHER_LANGS.test(text) || OTHER_DUB.test(text) || SPANISH_GLUED.test(text);
+  const otherLang = OTHER_LANGS.test(text) || OTHER_DUB.test(text) || SPANISH_GLUED.test(text) || INDIAN_SOURCE.test(text);
 
   if (strongPt) add(70, 'português declarado');
   if (DUAL.test(text)) {
